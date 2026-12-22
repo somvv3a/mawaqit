@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'backend.dart';
 import 'theme.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Backend.init();
   runApp(const MawaqitApp());
 }
 
@@ -59,9 +62,8 @@ class MawaqitApp extends StatelessWidget {
       title: 'مواقيت',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(P.copper),
-      initialRoute: '/',
+      home: AuthGate(appName: 'مواقيت', builder: (_) => const HomeScreen()),
       routes: {
-        '/': (_) => const HomeScreen(),
         '/settings': (_) => const SettingsScreen(),
       },
       builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
@@ -81,6 +83,12 @@ class PrayerStore {
   String? error;
 
   Future<void> loadPrefs() async {
+    final saved = await Backend.load('mawaqit');
+    if (saved != null) {
+      city = (saved['city'] as String?) ?? 'القاهرة';
+      method = (saved['method'] as String?) ?? '5';
+      return;
+    }
     final p = await SharedPreferences.getInstance();
     city = p.getString('city') ?? 'القاهرة';
     method = p.getString('method') ?? '5';
@@ -425,9 +433,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: FilledButton(
               style: FilledButton.styleFrom(backgroundColor: P.copper, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
               onPressed: () async {
-                final p = await SharedPreferences.getInstance();
-                await p.setString('city', city);
-                await p.setString('method', method);
+                await Backend.save('mawaqit', {'city': city, 'method': method});
                 PrayerStore.instance.city = city;
                 PrayerStore.instance.method = method;
                 if (mounted) Navigator.of(context).pop();
