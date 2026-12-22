@@ -277,9 +277,33 @@ class _AuthScreenState extends State<_AuthScreen> {
                 children: [
                   Text(widget.appName, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 6),
-                  const Text('سجّل حسابك عشان بياناتك تتحفظ على السيرفر وتفتح من أي جهاز.',
+                  const Text('افتح التطبيق وجرّبه على طول، أو سجّل حسابك عشان بياناتك تتحفظ على السيرفر وتفتح من أي جهاز.',
                       style: TextStyle(color: P.muted, fontSize: 13, height: 1.6)),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 20),
+                  if (widget.onGuest != null) ...[
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: P.copper,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: widget.onGuest,
+                        child: const Text('جرّب من غير حساب', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Expanded(child: Divider(color: P.line)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text('أو بحساب', style: TextStyle(color: P.muted, fontSize: 12)),
+                      ),
+                      Expanded(child: Divider(color: P.line)),
+                    ]),
+                    const SizedBox(height: 14),
+                  ],
                   Panel(
                     child: Column(
                       children: [
@@ -305,16 +329,16 @@ class _AuthScreenState extends State<_AuthScreen> {
                   const SizedBox(height: 16),
                   SizedBox(
                     height: 50,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: P.copper,
-                        foregroundColor: Colors.white,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: P.ink,
+                        side: BorderSide(color: P.line2),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       onPressed: busy ? null : _submit,
                       child: busy
                           ? const SizedBox(
-                              width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: P.copper))
                           : Text(signup ? 'إنشاء حساب' : 'دخول', style: const TextStyle(fontWeight: FontWeight.w700)),
                     ),
                   ),
@@ -323,11 +347,6 @@ class _AuthScreenState extends State<_AuthScreen> {
                     child: Text(signup ? 'عندي حساب بالفعل' : 'ماعنديش حساب، اعمل واحد',
                         style: const TextStyle(color: P.muted)),
                   ),
-                  if (widget.onGuest != null)
-                    TextButton(
-                      onPressed: widget.onGuest,
-                      child: const Text('جرّب من غير حساب', style: TextStyle(color: P.muted, fontSize: 12)),
-                    ),
                 ],
               ),
             ),
