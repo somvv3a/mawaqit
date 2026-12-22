@@ -217,6 +217,7 @@ class _AuthGateState extends State<AuthGate> {
     return _AuthScreen(
       appName: widget.appName,
       onGuest: widget.allowGuest ? () => setState(() => guest = true) : null,
+      onSignedIn: () => setState(() {}),
     );
   }
 }
@@ -224,7 +225,8 @@ class _AuthGateState extends State<AuthGate> {
 class _AuthScreen extends StatefulWidget {
   final String appName;
   final VoidCallback? onGuest;
-  const _AuthScreen({required this.appName, this.onGuest});
+  final VoidCallback? onSignedIn;
+  const _AuthScreen({required this.appName, this.onGuest, this.onSignedIn});
 
   @override
   State<_AuthScreen> createState() => _AuthScreenState();
@@ -255,6 +257,7 @@ class _AuthScreenState extends State<_AuthScreen> {
       } else {
         await Backend.signIn(_email.text, _pass.text);
       }
+      if (mounted) widget.onSignedIn?.call();
     } on BackendException catch (e) {
       setState(() => error = e.message);
     } catch (_) {
