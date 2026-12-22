@@ -1,51 +1,160 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'theme.dart';
 
 /// Server layer for the portfolio apps.
-/// One Supabase project, one table: public.app_data(user_id, app, payload).
+///
+/// Talks to Firebase directly over its REST API so the apps stay light:
+/// email/password accounts through Identity Toolkit, and one Firestore
+/// document per user per app at users/<uid>/apps/<app>, readable only by that
+/// user. Everything is kept on the device too, so the app works signed out or
+/// offline.
 class Backend {
-  static const String url = 'SUPABASE_URL';
-  static const String anonKey = 'SUPABASE_ANON_KEY';
+  // Filled in from the Firebase web app config once the project exists.
+  static const String apiKey = 'AIzaSyAHLyWKnjGp97iRCzRMuwWwWptc9VzwThA';
+  static const String projectId = 'somvv3a-portfolio';
 
-  static bool get configured => url.startsWith('https://') && !url.contains('SUPABASE_URL');
+  static bool get configured =>
+      !apiKey.contains('FIREBASE_API_KEY') && !projectId.contains('FIREBASE_PROJECT_ID');
+
+  static const String _authBase = 'https://identitytoolkit.googleapis.com/v1';
+  static const String _tokenUrl = 'https://securetoken.googleapis.com/v1/token';
+  static const String _docsBase = 'https://firestore.googleapis.com/v1';
+
+  static String? _uid;
+  static String? _idToken;
+  static String? _refreshToken;
+
+  static String? get uid => _uid;
+  static bool get signedIn => _uid != null && _idToken != null;
 
   static Future<void> init() async {
     if (!configured) return;
-    await Supabase.initialize(url: url, anonKey: anonKey);
+    final prefs = await SharedPreferences.getInstance();
+    _uid = prefs.getString('sb_uid');
+    _refreshToken = prefs.getString('sb_refresh');
+    if (_refreshToken != null) await _refresh();
   }
 
-  static SupabaseClient? get _c => configured ? Supabase.instance.client : null;
-  static User? get user => _c?.auth.currentUser;
-  static bool get signedIn => user != null;
+  static Future<void> _persist() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_uid == null) {
+      await prefs.remove('sb_uid');
+      await prefs.remove('sb_refresh');
+      return;
+    }
+    await prefs.setString('sb_uid', _uid!);
+    if (_refreshToken != null) await prefs.setString('sb_refresh', _refreshToken!);
+  }
+
+  static Future<void> _refresh() async {
+    if (_refreshToken == null) return;
+    try {
+      final res = await http.post(
+        Uri.parse('$_tokenUrl?key=$apiKey'),
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: {'grant_type': 'refresh_token', 'refresh_token': _refreshToken!},
+      );
+      if (res.statusCode == 200) {
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        _idToken = j['id_token'] as String?;
+        _uid = j['user_id'] as String?;
+      } else {
+        _uid = null;
+        _idToken = null;
+        _refreshToken = null;
+      }
+    } catch (_) {
+      // keep whatever we have; a later call retries
+    }
+  }
+
+  static Never _fail(String message) => throw BackendException(message);
+
+  static String _authMessage(String body) {
+    try {
+      final j = jsonDecode(body) as Map<String, dynamic>;
+      final code = ((j['error'] as Map?)?['message'] ?? '') as String;
+      switch (code) {
+        case 'EMAIL_EXISTS':
+          return 'الإيميل ده متسجل قبل كده، جرّب تدخل.';
+        case 'EMAIL_NOT_FOUND':
+        case 'INVALID_PASSWORD':
+        case 'INVALID_LOGIN_CREDENTIALS':
+          return 'الإيميل أو الباسورد مش مظبوطين.';
+        case 'WEAK_PASSWORD : Password should be at least 6 characters':
+          return 'الباسورد لازم ٦ حروف على الأقل.';
+        case 'INVALID_EMAIL':
+          return 'الإيميل مش مكتوب صح.';
+        case 'TOO_MANY_ATTEMPTS_TRY_LATER':
+          return 'محاولات كتير، استنى شوية وجرّب تاني.';
+        default:
+          return 'مش قادر أكمل دلوقتي، جرّب تاني.';
+      }
+    } catch (_) {
+      return 'مش قادر أكمل دلوقتي، جرّب تاني.';
+    }
+  }
 
   static Future<void> signUp(String email, String password) async {
-    await _c!.auth.signUp(email: email.trim(), password: password);
+    if (!configured) _fail('مفيش سيرفر متظبط');
+    final res = await http.post(
+      Uri.parse('$_authBase/accounts:signUp?key=$apiKey'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email.trim(), 'password': password, 'returnSecureToken': true}),
+    );
+    if (res.statusCode != 200) _fail(_authMessage(res.body));
+    final j = jsonDecode(res.body) as Map<String, dynamic>;
+    _uid = j['localId'] as String?;
+    _idToken = j['idToken'] as String?;
+    _refreshToken = j['refreshToken'] as String?;
+    await _persist();
   }
 
   static Future<void> signIn(String email, String password) async {
-    await _c!.auth.signInWithPassword(email: email.trim(), password: password);
+    if (!configured) _fail('مفيش سيرفر متظبط');
+    final res = await http.post(
+      Uri.parse('$_authBase/accounts:signInWithPassword?key=$apiKey'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email.trim(), 'password': password, 'returnSecureToken': true}),
+    );
+    if (res.statusCode != 200) _fail(_authMessage(res.body));
+    final j = jsonDecode(res.body) as Map<String, dynamic>;
+    _uid = j['localId'] as String?;
+    _idToken = j['idToken'] as String?;
+    _refreshToken = j['refreshToken'] as String?;
+    await _persist();
   }
 
-  static Future<void> signOut() async => _c?.auth.signOut();
+  static Future<void> signOut() async {
+    _uid = null;
+    _idToken = null;
+    _refreshToken = null;
+    await _persist();
+  }
 
-  /// Reads this user's payload for [app]. Falls back to the device copy.
+  static String _docPath(String app) =>
+      '$_docsBase/projects/$projectId/databases/(default)/documents/users/$_uid/apps/$app';
+
+  /// This user's payload for [app], from the server when signed in,
+  /// otherwise from the copy on the device.
   static Future<Map<String, dynamic>?> load(String app) async {
     if (signedIn) {
       try {
-        final row = await _c!
-            .from('app_data')
-            .select('payload')
-            .eq('user_id', user!.id)
-            .eq('app', app)
-            .maybeSingle();
-        if (row != null && row['payload'] is Map) {
-          return Map<String, dynamic>.from(row['payload'] as Map);
+        if (_idToken == null) await _refresh();
+        final res = await http.get(
+          Uri.parse(_docPath(app)),
+          headers: {'Authorization': 'Bearer $_idToken'},
+        );
+        if (res.statusCode == 200) {
+          final j = jsonDecode(res.body) as Map<String, dynamic>;
+          final fields = j['fields'] as Map<String, dynamic>?;
+          final raw = (fields?['payload'] as Map<String, dynamic>?)?['stringValue'] as String?;
+          if (raw != null && raw.isNotEmpty) return jsonDecode(raw) as Map<String, dynamic>;
         }
-        return null;
       } catch (_) {
         // fall through to the local copy
       }
@@ -56,25 +165,34 @@ class Backend {
     return jsonDecode(raw) as Map<String, dynamic>;
   }
 
-  /// Writes the payload to the server when signed in, and always to the device.
+  /// Writes to the server when signed in, and always keeps a device copy.
   static Future<void> save(String app, Map<String, dynamic> payload) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('data_$app', jsonEncode(payload));
     if (!signedIn) return;
     try {
-      await _c!.from('app_data').upsert(
-        {
-          'user_id': user!.id,
-          'app': app,
-          'payload': payload,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        onConflict: 'user_id,app',
+      if (_idToken == null) await _refresh();
+      await http.patch(
+        Uri.parse('${_docPath(app)}?updateMask.fieldPaths=payload&updateMask.fieldPaths=updated_at'),
+        headers: {'Authorization': 'Bearer $_idToken', 'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'fields': {
+            'payload': {'stringValue': jsonEncode(payload)},
+            'updated_at': {'timestampValue': DateTime.now().toUtc().toIso8601String()},
+          },
+        }),
       );
     } catch (_) {
-      // keep the local copy; the next save retries
+      // the device copy is already saved; the next save retries
     }
   }
+}
+
+class BackendException implements Exception {
+  final String message;
+  BackendException(this.message);
+  @override
+  String toString() => message;
 }
 
 /// Shows the app when signed in, otherwise a small sign-in screen.
@@ -137,7 +255,7 @@ class _AuthScreenState extends State<_AuthScreen> {
       } else {
         await Backend.signIn(_email.text, _pass.text);
       }
-    } on AuthException catch (e) {
+    } on BackendException catch (e) {
       setState(() => error = e.message);
     } catch (_) {
       setState(() => error = 'مش قادر أوصل للسيرفر دلوقتي');
@@ -159,7 +277,8 @@ class _AuthScreenState extends State<_AuthScreen> {
                 children: [
                   Text(widget.appName, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 6),
-                  const Text('سجّل حسابك عشان بياناتك تتحفظ على السيرفر وتفتح من أي جهاز.', style: TextStyle(color: P.muted, fontSize: 13, height: 1.6)),
+                  const Text('سجّل حسابك عشان بياناتك تتحفظ على السيرفر وتفتح من أي جهاز.',
+                      style: TextStyle(color: P.muted, fontSize: 13, height: 1.6)),
                   const SizedBox(height: 22),
                   Panel(
                     child: Column(
@@ -178,27 +297,36 @@ class _AuthScreenState extends State<_AuthScreen> {
                       ],
                     ),
                   ),
-                  if (error != null) Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text(error!, style: const TextStyle(color: P.pink, fontSize: 12)),
-                  ),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(error!, style: const TextStyle(color: P.pink, fontSize: 12)),
+                    ),
                   const SizedBox(height: 16),
                   SizedBox(
                     height: 50,
                     child: FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: P.copper, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: P.copper,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
                       onPressed: busy ? null : _submit,
-                      child: Text(signup ? 'إنشاء حساب' : 'دخول', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      child: busy
+                          ? const SizedBox(
+                              width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : Text(signup ? 'إنشاء حساب' : 'دخول', style: const TextStyle(fontWeight: FontWeight.w700)),
                     ),
                   ),
                   TextButton(
                     onPressed: () => setState(() => signup = !signup),
-                    child: Text(signup ? 'عندي حساب بالفعل' : 'ماعنديش حساب، اعمل واحد', style: const TextStyle(color: P.muted)),
+                    child: Text(signup ? 'عندي حساب بالفعل' : 'ماعنديش حساب، اعمل واحد',
+                        style: const TextStyle(color: P.muted)),
                   ),
                   if (widget.onGuest != null)
                     TextButton(
                       onPressed: widget.onGuest,
-                      child: const Text('جرّب من غير حساب', style: TextStyle(color: P.copper, fontWeight: FontWeight.w600)),
+                      child: const Text('جرّب من غير حساب', style: TextStyle(color: P.muted, fontSize: 12)),
                     ),
                 ],
               ),
